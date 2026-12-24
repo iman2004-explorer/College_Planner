@@ -1,16 +1,14 @@
 <!doctype html><meta charset="utf-8">
 <script>
-async function call(url, method, body) {
-  const r = await fetch(url, {method, headers: {"Content-Type": "application/json"}, body: body && JSON.stringify(body)});
-  if (!r.ok) throw new Error(r.status);
-  return r.status === 204 ? null : r.json();
-}
-const db = {collection: () => ({
-  doc: id => ({set: v => call("/api/docs/" + id, "PUT", v), delete: () => call("/api/docs/" + id, "DELETE")}),
-  onSnapshot: (ok, bad) => call("/api/docs").then(a => ok({docs: a.map(d => ({id: d.id, data: () => d.data}))}), bad)
-})};
-const parts = {db, user: {id: async () => "me"}, sample: {json: prompt => call("/api/generate", "POST", {prompt})}};
-window.claude = {use: async name => parts[name]};
+window.claude = {use: async name => name === "sample" ? {json: async prompt => {
+  const r = await fetch("/api/generate", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({prompt})
+  });
+  if (!r.ok) throw new Error((await r.json()).error || r.status);
+  return r.json();
+}} : undefined};
 </script>
 <title>College Planner</title>
 <meta name="claude:search" content="A college student planner with an attendance tracker, marks and GPA records, a to-do list with daily productivity scores and weekly or monthly reports, a class routine, and a prompt-based timetable generator.">
