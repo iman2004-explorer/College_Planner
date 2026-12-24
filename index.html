@@ -1,0 +1,170 @@
+<!doctype html><meta charset="utf-8">
+<script>
+async function call(url, method, body) {
+  const r = await fetch(url, {method, headers: {"Content-Type": "application/json"}, body: body && JSON.stringify(body)});
+  if (!r.ok) throw new Error(r.status);
+  return r.status === 204 ? null : r.json();
+}
+const db = {collection: () => ({
+  doc: id => ({set: v => call("/api/docs/" + id, "PUT", v), delete: () => call("/api/docs/" + id, "DELETE")}),
+  onSnapshot: (ok, bad) => call("/api/docs").then(a => ok({docs: a.map(d => ({id: d.id, data: () => d.data}))}), bad)
+})};
+const parts = {db, user: {id: async () => "me"}, sample: {json: prompt => call("/api/generate", "POST", {prompt})}};
+window.claude = {use: async name => parts[name]};
+</script>
+<title>College Planner</title>
+<meta name="claude:search" content="A college student planner with an attendance tracker, marks and GPA records, a to-do list with daily productivity scores and weekly or monthly reports, a class routine, and a prompt-based timetable generator.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#eef3f8;--card:#fff;--ink:#14233b;--mute:#5b6a82;--line:#c5d3e4;--ok:#1f7a4d;--no:#b3362d;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101a2b;--card:#18253b;--ink:#e6eefb;--mute:#9babc4;--line:#33476a;--ok:#5cc894;--no:#f08a80}}
+:root[data-theme="dark"]{--bg:#101a2b;--card:#18253b;--ink:#e6eefb;--mute:#9babc4;--line:#33476a;--ok:#5cc894;--no:#f08a80}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:42rem;margin:auto;padding:1rem}h1{margin:0;font-size:1.6rem}h2{font-size:1.15rem;margin:1.2rem 0 .3rem}p{margin:.3rem 0;color:var(--mute)}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.4rem .6rem;max-width:100%}button{cursor:pointer}button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.row{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;margin:.6rem 0}.grow{flex:1;min-width:9rem}textarea{width:100%}input[type=number]{width:6.5rem}
+.card{background:var(--card);border-left:4px solid var(--line);padding:.6rem .8rem;margin:.5rem 0;display:flex;gap:.6rem;align-items:center}.card>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.box{width:2.5rem;height:2.5rem;padding:0}.a{background:var(--ok);color:var(--card)}.m{background:var(--no);color:var(--card)}
+.chart{display:flex;gap:2px;height:11rem;margin:.6rem 0;overflow-x:auto}.col{flex:1;min-width:1rem;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;font-size:.7rem}.plot{height:8rem;width:100%;display:flex;align-items:flex-end;border-bottom:1px solid var(--line)}.plot i{width:100%;background:var(--ok)}
+.donut{width:8rem;height:8rem;border-radius:50%;margin:.6rem 0;-webkit-mask:radial-gradient(circle,#0000 52%,#000 53%);mask:radial-gradient(circle,#0000 52%,#000 53%)}.meter{height:.6rem;background:var(--line);margin-top:.3rem}.meter i{display:block;height:100%}
+.pc{font-size:1.4rem;font-weight:700;text-align:right}.del{border:0;background:none;color:var(--mute);font-size:.85rem}
+</style>
+<main>
+<h1>College Planner</h1><p id="today"></p><p id="status">Loading…</p>
+<nav class="row" id="nav"></nav>
+
+<section id="att"><p id="total"></p>
+<form class="row" id="fs"><input class="grow" name="name" placeholder="Subject name" required><input name="n" type="number" min="1" max="20" placeholder="Per week" required><button>Add subject</button></form>
+<p>Tap a box: ✓ attended, ✗ missed, then clear.</p>
+<div class="row"><button id="prev">Previous</button><span class="grow" id="week"></span><button id="next">Next</button></div><div id="subs"></div></section>
+
+<section id="res" hidden><div class="row"><button id="bysub">Subject wise</button><button id="bysem">Semester wise</button></div>
+<form class="row" id="fm"><input class="grow" name="name" list="names" placeholder="Subject" required><input name="sem" type="number" min="1" max="12" placeholder="Semester" required><input name="full" type="number" min="1" step="any" placeholder="Full marks" required><input name="got" type="number" min="0" step="any" placeholder="Scored" required><button>Add marks</button></form>
+<form class="row" id="fg"><input name="sem" type="number" min="1" max="12" placeholder="Semester" required><input name="gpa" type="number" min="0" max="10" step="0.01" placeholder="GPA" required><button>Save GPA</button></form><div id="marks"></div></section>
+
+<section id="pro" hidden>
+<form class="row" id="ft"><input class="grow" name="text" placeholder="Task" required><input name="subj" list="names" placeholder="Subject (optional)"><input name="date" type="date" required><button>Add task</button></form>
+<div id="tasks"></div><h2>Report</h2><div class="row"><button id="wk">Week</button><button id="mo">Month</button><button id="rp">Previous</button><button id="rn">Next</button></div><div id="report"></div></section>
+
+<section id="tim" hidden><h2>College routine</h2>
+<form class="row" id="fc"><select name="day"></select><input name="time" type="time" required><input class="grow" name="title" placeholder="Class or activity" required><button>Add</button></form><div id="routine"></div>
+<h2>Generate a study timetable</h2><textarea id="prompt" rows="3" placeholder="Write in your own words, in any language. Example: I wake at 6, college is 10 to 4, I want 2 hours of maths and 30 minutes of spoken English daily, Sunday evening free. After generating, you can ask for changes."></textarea>
+<div class="row"><label><input type="checkbox" id="chg"> Change my saved timetable instead of making a new one</label></div>
+<div class="row"><button id="gen">Generate timetable</button><span id="gs"></span></div><div id="plan"></div></section>
+<datalist id="names"></datalist>
+</main>
+<script>
+const $=id=>document.getElementById(id),KEY="attendance",DAYS=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
+let all={},off=0,roff=0,col=null,ready=false,sure="",mode="sub",span="wk",sample=null;
+const fmt=d=>d.toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"});
+const iso=d=>[d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,"0")).join("-");
+const noon=()=>{const d=new Date();d.setHours(12,0,0,0);return d};
+function monday(o){const d=noon();d.setDate(d.getDate()-(d.getDay()+6)%7+o*7);return d}
+const plus=(d,n)=>{const e=new Date(d);e.setDate(e.getDate()+n);return e};
+function el(tag,text,cls){const e=document.createElement(tag);e.textContent=text??"";if(cls)e.className=cls;return e}
+const num=(a,b)=>b?Math.round(a/b*1000)/10:null,pct=(a,b)=>b?num(a,b)+"%":"–";
+const of=t=>Object.entries(all).filter(([,x])=>(x.t||"subject")==t);
+const sum=(a,f)=>a.reduce((s,x)=>s+f(x),0),low=s=>(s||"").trim().toLowerCase();
+function card(box,title,note,side,id){const c=el("div","","card"),l=el("div");l.append(el("strong",title),el("p",note));c.append(l);
+ if(side!=null)c.append(el("span",side,"pc"));
+ if(id){const b=el("button",sure==id?"Confirm remove":"Remove","del");b.onclick=()=>{if(sure!=id){sure=id;render()}else{delete all[id];save(id)}};c.append(b)}
+ box.append(c);return l}
+function clear(id){const e=$(id);e.textContent="";return e}
+
+function attendance(){
+ const s=monday(off),key=s.getFullYear()+"-"+(s.getMonth()+1)+"-"+s.getDate();$("week").textContent=fmt(s)+" to "+fmt(plus(s,6));
+ const list=clear("subs");let A=0,H=0;
+ for(const [id,x] of of("subject")){
+  const v=Object.values(x.weeks).flatMap(w=>Object.values(w)),a=v.filter(n=>n==1).length,h=v.length;A+=a;H+=h;
+  const l=card(list,x.name,a+" of "+h+" attended",pct(a,h),id),row=el("div","","row"),wk=x.weeks[key]||{};
+  for(let i=0;i<x.n;i++){const m=wk[i]||0,b=el("button",["","✓","✗"][m],"box "+["","a","m"][m]);
+   b.setAttribute("aria-label",x.name+" class "+(i+1)+": "+["not marked","attended","missed"][m]);
+   b.onclick=()=>{const w={...x.weeks[key]},n=(m+1)%3;if(n)w[i]=n;else delete w[i];all[id]={...x,weeks:{...x.weeks,[key]:w}};save(id)};row.append(b)}
+  l.append(row);if(h)l.parentNode.style.borderColor=a/h>=.75?"var(--ok)":"var(--no)"}
+ $("total").textContent=H?"Overall attendance: "+pct(A,H):""}
+
+function results(){
+ const box=clear("marks"),m=of("mark"),gpas=of("sem");
+ const key=x=>mode=="sub"?x.name:"Semester "+x.sem;
+ const groups=[...new Set([...m.map(([,x])=>key(x)),...(mode=="sem"?gpas.map(([,x])=>key(x)):[])])].sort((a,b)=>a.localeCompare(b,"en",{numeric:true}));
+ for(const g of groups){const r=m.filter(([,x])=>key(x)==g),got=sum(r,([,x])=>x.got),full=sum(r,([,x])=>x.full),gp=mode=="sem"&&gpas.find(([,x])=>key(x)==g);
+  box.append(el("h2",g+": "+pct(got,full)+(gp?", GPA "+gp[1].gpa:"")));
+  for(const [id,x] of r)card(box,mode=="sub"?"Semester "+x.sem:x.name,x.got+" scored out of "+x.full,pct(x.got,x.full),id);
+  if(gp)card(box,"Semester GPA","",gp[1].gpa,gp[0])}
+ if(mode=="sem"&&gpas.length)box.prepend(el("p","Average GPA (not credit weighted): "+(sum(gpas,([,x])=>x.gpa)/gpas.length).toFixed(2)))}
+
+function taskCard(box,id,x){const l=card(box,x.text,[x.subj,fmt(new Date(x.date+"T12:00"))].filter(Boolean).join(", "),null,id);
+ const c=el("input");c.type="checkbox";c.checked=x.done;c.setAttribute("aria-label","Done: "+x.text);c.onchange=()=>{all[id]={...x,done:c.checked};save(id)};l.parentNode.prepend(c)}
+function productivity(){
+ const t=of("task").sort((a,b)=>a[1].date.localeCompare(b[1].date)),now=iso(noon()),box=clear("tasks");
+ const day=t.filter(([,x])=>x.date==now),over=t.filter(([,x])=>x.date<now&&!x.done),later=t.filter(([,x])=>x.date>now);
+ box.append(el("h2","Today’s score: "+pct(day.filter(([,x])=>x.done).length,day.length)));
+ day.forEach(([i,x])=>taskCard(box,i,x));
+ for(const [name,r] of [["Overdue",over],["Upcoming",later]])if(r.length){box.append(el("h2",name));r.forEach(([i,x])=>taskCard(box,i,x))}
+ let from,to;const d=noon();
+ if(span=="wk"){from=monday(roff);to=plus(from,6)}else{from=new Date(d.getFullYear(),d.getMonth()+roff,1,12);to=new Date(d.getFullYear(),d.getMonth()+roff+1,0,12)}
+ const r=t.filter(([,x])=>x.date>=iso(from)&&x.date<=iso(to)),done=r.filter(([,x])=>x.done),rep=clear("report");
+ rep.append(el("p",fmt(from)+" to "+fmt(to)),el("h2","Productivity: "+pct(done.length,r.length)+" ("+done.length+" done, "+(r.length-done.length)+" left)"));
+ if(r.length){const p=done.length/r.length*100,ring=el("div","","donut");ring.style.background="conic-gradient(var(--ok) "+p+"%,var(--no) 0)";ring.setAttribute("role","img");ring.setAttribute("aria-label",done.length+" done, "+(r.length-done.length)+" left");rep.append(ring,el("p","Ring: green is done, red is left."))}
+ const chart=el("div","","chart");
+ for(let d=from;iso(d)<=iso(to);d=plus(d,1)){const q=r.filter(([,x])=>x.date==iso(d)),v=num(q.filter(([,x])=>x.done).length,q.length),c=el("div","","col"),plot=el("div","","plot"),bar=el("i");
+  bar.style.height=(v||0)+"%";plot.append(bar);c.title=fmt(d)+": "+(v==null?"no tasks":v+"%");c.setAttribute("aria-label",c.title);
+  if(span=="wk")c.append(el("span",v==null?"–":Math.round(v)+"%"));c.append(plot,el("span",span=="wk"?DAYS[(d.getDay()+6)%7].slice(0,3):d.getDate()));chart.append(c)}
+ rep.append(el("h2","Daily productivity (%)"),chart);
+ for(const [name,flag] of [["Done",true],["Left",false]]){rep.append(el("h2",name));const q=r.filter(([,x])=>x.done==flag);rep.append(el("p",q.map(([,x])=>x.text).join(", ")||"Nothing here."))}
+ rep.append(el("h2","Subject preparation"),el("p","Based on all marks and this period’s tasks, averaged. 75% or more is well prepared, 50 to 74% needs revision, below 50% is weak."));
+ const names=new Map();[...of("subject"),...of("mark")].forEach(([,x])=>names.set(low(x.name),x.name));r.forEach(([,x])=>x.subj&&names.set(low(x.subj),x.subj));
+ for(const [k,name] of names){const m=of("mark").filter(([,x])=>low(x.name)==k),q=r.filter(([,x])=>low(x.subj)==k);
+  const ms=num(sum(m,([,x])=>x.got),sum(m,([,x])=>x.full)),ts=num(q.filter(([,x])=>x.done).length,q.length),v=[ms,ts].filter(n=>n!=null),s=v.length?sum(v,n=>n)/v.length:null;
+  const l=card(rep,name,"Marks "+(ms==null?"–":ms+"%")+", tasks "+(ts==null?"–":ts+"%"),s==null?"No data":s>=75?"Well":s>=50?"Revise":"Weak");
+  if(s!=null){const m=el("div","","meter"),f=el("i");f.style.width=s+"%";f.style.background=s>=75?"var(--ok)":s>=50?"#c98a12":"var(--no)";m.append(f);l.append(m)}}}
+
+function rows(box,list){for(const d of DAYS){const q=list.filter(([,x])=>x.day==d).sort((a,b)=>a[1].time.localeCompare(b[1].time));if(!q.length)continue;box.append(el("h2",d));q.forEach(([id,x])=>card(box,x.time,x.title,null,id))}}
+function timetable(){rows(clear("routine"),of("class"));const p=clear("plan");if(all.plan){if(all.plan.note)p.append(el("p",all.plan.note));rows(p,all.plan.rows.map(x=>["",x]));card(p,"Saved timetable","Generating again replaces it.",null,"plan")}}
+
+function render(){$("today").textContent="Today: "+DAYS[(new Date().getDay()+6)%7]+", "+fmt(new Date());
+ attendance();results();productivity();timetable();
+ const n=clear("names");new Set(of("subject").map(([,x])=>x.name)).forEach(v=>n.append(el("option",v)));
+ for(const [b,on] of [["bysub",mode=="sub"],["bysem",mode=="sem"],["wk",span=="wk"],["mo",span=="mo"]])$(b).setAttribute("aria-pressed",on)}
+const fail=()=>$("status").textContent="Couldn’t save that change. Check your connection and try again.";
+let chain=Promise.resolve();
+function save(id){render();
+ if(col){const v=all[id];chain=chain.then(()=>v?col.doc(id).set(v):col.doc(id).delete()).catch(fail)}
+ else try{localStorage.setItem(KEY,JSON.stringify(all))}catch(e){fail()}}
+function form(f,make){$(f).onsubmit=e=>{e.preventDefault();if(!ready)return;const v=Object.fromEntries(new FormData(e.target));
+ const [id,doc]=make(v,f[1]+Date.now());if(!doc)return;all[id]=doc;e.target.reset();defaults();save(id)}}
+form("fs",(v,id)=>[id,{name:v.name.trim(),n:Math.min(20,Math.max(1,+v.n)),weeks:{}}]);
+form("fm",(v,id)=>{if(+v.got>+v.full){$("status").textContent="Scored marks can’t be more than full marks.";return[]}$("status").textContent="";return[id,{t:"mark",name:v.name.trim(),sem:+v.sem,full:+v.full,got:+v.got}]});
+form("fg",v=>["gpa"+v.sem,{t:"sem",sem:+v.sem,gpa:+v.gpa}]);
+form("ft",(v,id)=>[id,{t:"task",text:v.text.trim(),subj:v.subj.trim(),date:v.date,done:false}]);
+form("fc",(v,id)=>[id,{t:"class",day:v.day,time:v.time,title:v.title.trim()}]);
+function defaults(){$("ft").date.value=iso(noon())}
+DAYS.forEach(d=>$("fc").day.append(el("option",d)));defaults();
+for(const [id,label] of [["att","Attendance"],["res","Results"],["pro","Productivity"],["tim","Timetable"]]){const b=el("button",label);b.setAttribute("aria-pressed",id=="att");
+ b.onclick=()=>{for(const s of document.querySelectorAll("section"))s.hidden=s.id!=id;for(const x of $("nav").children)x.setAttribute("aria-pressed",x==b)};$("nav").append(b)}
+const on=(id,f)=>$(id).onclick=()=>{f();render()};
+on("prev",()=>off--);on("next",()=>off++);on("rp",()=>roff--);on("rn",()=>roff++);on("bysub",()=>mode="sub");on("bysem",()=>mode="sem");on("wk",()=>{span="wk";roff=0});on("mo",()=>{span="mo";roff=0});
+$("gen").onclick=async()=>{const q=$("prompt").value.trim(),s=$("gs");
+ if(!ready)return;if(!sample){s.textContent="The generator isn’t available in this view.";return}if(!q){s.textContent="Describe what you want first.";return}
+ $("gen").disabled=true;s.textContent="Generating…";
+ try{const fixed=of("class").map(([,x])=>[x.day,x.time,x.title]);
+  const ask="You build a college student's weekly timetable. Read the request carefully; it may be informal, misspelt or in any language. Follow every stated time, duration, day, priority and free period exactly. 'Daily' means all seven days unless stated otherwise. Fixed classes are given as [day,start,title]; assume one hour unless the request says otherwise, and never overlap them. The request is the authority. Use the student's own subject and activity names and exact times and durations. Do not add anything they did not ask for, including meals, breaks or extra study; leave other time empty. Include only the days they ask for. If no days are stated, use all seven. If they give no time for an activity, choose a free one and say so in understood. If the request itself conflicts with a fixed class, keep the class and explain it in understood. Only for a general language-learning goal, rotate listening, speaking, reading, writing and vocabulary review. If a current plan is given, apply the request as a change and keep everything else unchanged. Reply with only JSON: {\"understood\":\"one sentence restating the requirements, plus anything that could not fit\",\"items\":[{\"day\":\"Monday\",\"start\":\"HH:MM\",\"end\":\"HH:MM\",\"title\":\"activity\"}]} using 24-hour times and English day names.\nFixed classes: "+JSON.stringify(fixed)+"\nCurrent plan: "+JSON.stringify($("chg").checked&&all.plan?all.plan.rows:[])+"\nRequest: "+q;
+  const mins=t=>/^\d\d:\d\d$/.test(t)?+t.slice(0,2)*60+ +t.slice(3):NaN;
+  const check=items=>{const bad=[],busy=fixed.map(([d,t])=>[d,mins(t),mins(t)+60]);for(const x of items){const a=mins(x.start),b=mins(x.end);if(!DAYS.includes(x.day)||!(b>a))bad.push("invalid: "+JSON.stringify(x));else{if(busy.some(([d,c,e])=>d==x.day&&a<e&&b>c))bad.push("overlap: "+x.day+" "+x.start+" "+x.title);busy.push([x.day,a,b])}}return bad};
+  let out=await sample.json(ask,{modelTier:"complex",cache:false}),bad=check(out.items);
+  if(bad.length){out=await sample.json(ask+"\nYour previous answer: "+JSON.stringify(out)+"\nFix these problems and return the full JSON: "+bad.slice(0,15).join("; "),{modelTier:"complex",cache:false});bad=check(out.items)}
+  const r=out.items.filter(x=>DAYS.includes(x.day)).map(x=>({day:x.day,time:String(x.start),title:x.title+" (until "+x.end+")"}));if(!r.length)throw 0;
+  all.plan={t:"plan",rows:r,note:"Your request: "+q+" | Understood as: "+out.understood};s.textContent=bad.length?"Some timings may still clash. Please check them.":"";save("plan")}
+ catch(e){s.textContent="Couldn’t generate a timetable. Try again in a moment."}
+ $("gen").disabled=false};
+function start(msg){ready=true;$("status").textContent=msg;render()}
+function local(){try{all=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}start("Saved in this browser only.")}
+render();
+(async()=>{const c=window.claude;if(!c)return local();
+ c.use("sample").then(s=>sample=s);
+ const db=await c.use("db"),user=await c.use("user");if(!db||!user)return local();
+ col=db.collection("data/users/"+await user.id());
+ col.onSnapshot(q=>{if(!ready&&q.metadata&&q.metadata.fromCache&&!q.docs.length)return;
+  all={};q.docs.forEach(d=>all[d.id]=d.data());start("")},()=>$("status").textContent="Couldn’t load your records. Reopen the page to retry.");
+})().catch(local);
+</script>
